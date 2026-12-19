@@ -69,3 +69,33 @@ def test_numpy_action_dimension_checkpoint(tmp_path):
     restored = DQNAgent(2, 2, DQNConfig(capacity=64))
     restored.load(path)
     assert restored.action_dim == 2
+
+def test_truncated_transition_bootstraps():
+    sample = Transition(np.zeros(2), 0, 1.0, np.ones(2), terminated=False, truncated=True)
+    buffer = ReplayBuffer(2, 2)
+    buffer.add(sample)
+    batch = buffer.sample(1)
+    assert batch["truncated"][0] and not batch["terminated"][0]
+    target = td_targets(torch.from_numpy(batch["rewards"]), torch.from_numpy(batch["terminated"]),
+                        torch.tensor([10.]), 0.9)
+    torch.testing.assert_close(target, torch.tensor([10.]))
+
+
+def test_replay_and_factory_restore(tmp_path):
+    from racetrack_rl.agents.dqn import load_agent
+
+    config = DQNConfig(batch_size=2, capacity=6, hidden=[16, 16], warmup=2)
+    agent = DQNAgent(2, 2, config, seed=7)
+    for i in range(9):
+        agent.observe(transition(i))
+    agent.update()
+    path = tmp_path / "replay.pt"
+    agent.save(path)
+    restored = load_agent(path)
+    assert restored.config.hidden == (16, 16)
+    for _ in range(8):
+        np.testing.assert_array_equal(agent.buffer.sample(2)["obs"],
+                                      restored.buffer.sample(2)["obs"])
+    equivalent = DQNAgent(2, 2, DQNConfig(batch_size=2, capacity=6, hidden=(16, 16), warmup=2))
+    equivalent.load(path)
+    assert equivalent.steps == 9
