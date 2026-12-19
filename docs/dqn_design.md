@@ -2,46 +2,40 @@
 
 ## 实现
 
-`DQNAgent` 使用两层 ReLU MLP、经验回放、目标网络、Huber 损失和 Adam。
-默认启用 Double DQN，由在线网络选择下一动作，目标网络计算该动作的价值。
-关闭 `double_dqn` 可切换为标准 DQN。探索率按环境步数线性衰减。
+`DQNAgent` 使用 MLP Q 网络、经验回放、目标网络和 Adam。
+默认使用 Double DQN。损失可在共享配置中选择 huber 或 mse。
 目标值为 `r + gamma * (1 - terminated) * V_next`，超时截断继续 bootstrap。
 
-回放缓冲使用固定容量数组和循环写入。保存文件包含网络、优化器、
-步数、探索随机数状态和配置。回放数据不保存，加载后需要重新积累样本。
-调用方在创建智能体前使用 `seed_everything` 初始化全局随机种子。
+checkpoint 包含网络、优化器、步数、探索及回放随机数状态和已占用的回放槽位。
+`load_agent(checkpoint)` 从 checkpoint 恢复配置和维度，供评测脚本调用。
+旧版无回放 checkpoint 加载时会发出警告。恢复训练会重新开始环境回合，
+因此无法保证与未中断的环境轨迹完全一致。
 
-## 冒烟运行
+## 运行
 
-在仓库根目录运行以下命令，依赖为 NumPy、PyTorch、Gymnasium、PyYAML 和 pytest。
+配置通过 `utils.config.load_config` 合并默认值并校验。
+以下命令使用 CartPole 验证训练链路。
 
 ```bash
 python -m pytest -q -m "not slow"
-python scripts/train.py --config configs/dqn/cartpole.yaml --seed 0 --steps 200 --output runs/cartpole-smoke
+python scripts/train.py --config configs/dqn/cartpole.yaml --env-spec scripts.train:make_cartpole_env --seed 0 --steps 200 --output runs/cartpole-smoke
 ```
 
-输出目录包含配置、训练 CSV、最新评估 JSON、最佳及末次模型。
-评估使用独立环境和固定种子，关闭探索。CartPole 冒烟只验证训练链路。
+默认工厂构造 RaceEnv 并注入奖励。评测关闭塑形，训练内评测也使用
+`reward_components.total - shaping` 口径。训练日志通过 MetricsLogger
+写入 CSV 和 JSONL，最新评测结果写入 eval.json。
 
-## 赛道接入
+```bash
+python scripts/train.py --config configs/dqn/race.yaml --seed 0 --steps 200000 --output runs/dqn-straight
+python scripts/evaluate.py --checkpoint runs/dqn-straight/best.pt --env-spec scripts.train:make_env --agent-spec racetrack_rl.agents.dqn:load_agent --track-id straight
+```
 
-环境负责人完成 RaceEnv 后，在 `env.factory` 中填写 `模块:工厂函数`。
-工厂签名为 `factory(config, *, evaluation: bool)`，返回符合 Gymnasium
-五元组接口的环境。配置中的 `reward` 由训练入口传给工厂。
-评估时工厂应关闭势能塑形，使用固定评测赛道与奖励，并在终局 info 中提供
-`success`。默认训练评估间隔为 10000 步，每次 20 回合。
-最终验收需在标准及预留赛道分别进行至少 100 回合、3 个种子的评测。
+自定义环境通过 `--env-spec module:factory` 注入，签名为 `factory(seed=...)`。
+可通过 `--curriculum-spec module:factory` 注入接受完整配置的调度器工厂。
+评测应覆盖固定目标赛道。训练评估间隔和回合数可通过
+`--eval-interval`、`--eval-episodes` 设置。
 
-可通过 `env.curriculum_factory` 注入课程调度器工厂。工厂接收环境配置，
-返回提供 `select(episode, eval_stats)` 和 `update(eval_stats)` 的对象。
-训练时通过 reset 的 `options["track_id"]` 切换赛道。
-课程晋级依据评估成功率，评估环境应始终覆盖目标赛道。
+## 实验
 
-## 实验记录
-
-E2 和 E3 应使用相同的训练步数、网络、种子 0/1/2 和评测协议，
-只改变奖励塑形开关。正式实验需结合评测与绘图模块汇总成功率、
-达到 80% 所需回合数及波动。训练入口的单次评估结果不能代替正式验收。
-
-若训练不稳定，先核查观测范围、终止与截断处理及奖励分量，再逐项调整
-学习率、训练步数或 Double DQN。当前尚无赛道训练结果可报告。
+E2/E3 使用相同超参、种子 0/1/2 和评测协议，仅切换 `reward.shaping_beta`。
+正式实验须在团队环境上复跑，并按项目规范保存配置、汇总 CSV、曲线和评测 JSON。
