@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+import torch
 
 
 @dataclass
@@ -51,3 +52,24 @@ class ReplayBuffer:
         idx = self.rng.choice(self.size, batch_size, replace=False)
         return {name: getattr(self, name)[idx] for name in
                 ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")}
+
+    def state_dict(self) -> dict:
+        """Store occupied slots and the sampler state for reproducible continuation."""
+        fields = ("obs", "actions", "rewards", "next_obs", "terminated", "truncated")
+        return {"position": self.position, "size": self.size,
+                "rng": self.rng.bit_generator.state,
+                "data": {k: torch.from_numpy(getattr(self, k)[:self.size].copy()) for k in fields}}
+
+    def load_state_dict(self, state: dict) -> None:
+        size, position = int(state["size"]), int(state["position"])
+        if not 0 <= size <= self.capacity or not 0 <= position < self.capacity:
+            raise ValueError("Invalid replay state")
+        if size < self.capacity and position != size:
+            raise ValueError("Invalid replay position")
+        for key in ("obs", "actions", "rewards", "next_obs", "terminated", "truncated"):
+            values = state["data"][key].cpu().numpy()
+            if values.shape != getattr(self, key)[:size].shape:
+                raise ValueError("Replay dimensions do not match")
+            getattr(self, key)[:size] = values
+        self.size, self.position = size, position
+        self.rng.bit_generator.state = state["rng"]
