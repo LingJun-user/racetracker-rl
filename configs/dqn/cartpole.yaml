@@ -1,0 +1,19 @@
+seed: 0
+reward:
+  beta: 0
+env:
+  id: CartPole-v1
+agent:
+  gamma: 0.99
+  learning_rate: 0.0003
+  batch_size: 64
+  capacity: 100000
+  target_interval: 1000
+  epsilon_start: 1.0
+  epsilon_end: 0.05
+  epsilon_decay_steps: 20000
+  warmup: 1000
+  hidden: [128, 128]
+  double_dqn: true
+eval_interval: 10000
+eval_episodes: 20
